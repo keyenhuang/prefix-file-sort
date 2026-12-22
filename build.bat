@@ -13,6 +13,13 @@ if errorlevel 1 (
     pip install pyinstaller
 )
 
+REM Check if customtkinter is installed
+python -c "import customtkinter" 2>NUL
+if errorlevel 1 (
+    echo customtkinter not found. Installing...
+    pip install customtkinter
+)
+
 REM Check if tkinterdnd2 is installed
 python -c "import tkinterdnd2" 2>NUL
 if errorlevel 1 (

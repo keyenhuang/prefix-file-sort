@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prefix-file-sort"
-version = "1.1.0"
+version = "2.0.0"
 description = "A smart file grouping tool that organizes files into folders based on their filename prefixes."
 readme = "README.md"
 license = { text = "MIT" }
@@ -16,10 +16,12 @@ keywords = [
     "file-grouping",
     "prefix",
     "tkinter",
+    "customtkinter",
+    "cli",
     "organize",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: X11 Applications",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
@@ -38,7 +40,8 @@ dependencies = [
 ]
 
 [project.scripts]
-prefix-file-sort = "prefix_file_sort.main:main"
+prefix-file-sort = "prefix_file_sort.__main__:main"
+prefix-file-sort-cli = "prefix_file_sort.cli:cli_entry"
 
 [project.optional-dependencies]
 dnd = ["tkinterdnd2>=0.3.0"]
@@ -53,5 +56,5 @@ target-version = "py38"
 extend-exclude = ["dist", "build", ".venv"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
-ignore = ["E501", "F401"]
+select = ["E", "F", "W", "B"]
+ignore = ["E501"]

@@ -1,19 +1,43 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-import sys
 import os
+from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
 
 datas = []
+binaries = []
+hiddenimports = [
+    'prefix_file_sort',
+    'prefix_file_sort.cli',
+    'prefix_file_sort.core',
+    'prefix_file_sort.i18n',
+    'prefix_file_sort.main',
+    'prefix_file_sort.themes',
+]
 
-# Hidden imports for tkinterdnd2, customtkinter and package modules
-hiddenimports = ['tkinterdnd2', 'customtkinter', 'prefix_file_sort']
+# Collect full package assets/binaries for GUI dependencies
+for pkg in ('customtkinter', 'tkinterdnd2'):
+    try:
+        pkg_datas, pkg_binaries, pkg_hidden = collect_all(pkg)
+        datas.extend(pkg_datas)
+        binaries.extend(pkg_binaries)
+        hiddenimports.extend(pkg_hidden)
+    except Exception:
+        hiddenimports.append(pkg)
+
+# Detect icon file BEFORE Analysis so it is bundled into datas
+icon_file = None
+for name in ('app.ico', 'icon.ico', 'prefix_file_sort.ico'):
+    if os.path.exists(name):
+        icon_file = name
+        datas.append((name, '.'))
+        break
 
 a = Analysis(
     ['src/prefix_file_sort/__main__.py'],
     pathex=['src'],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -27,14 +51,6 @@ a = Analysis(
 )
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
-
-# Detect icon file if available
-icon_file = None
-for name in ('app.ico', 'icon.ico', 'prefix_file_sort.ico'):
-    if os.path.exists(name):
-        icon_file = name
-        datas.append((name, '.'))
-        break
 
 exe = EXE(
     pyz,

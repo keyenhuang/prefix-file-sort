@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-22
+
+### Added
+
+- **Headless CLI (`cli.py`)**: Added stdlib-only command-line interface with `preview`, `run` (`--dry-run`, `--conflict`, `--json`, `--quiet`, `--lang`), `undo`, and `--version`, accessible via `prefix-file-sort`, `prefix-file-sort-cli`, or `python -m prefix_file_sort`.
+- **Operation cancellation**: Added `cancel_event` support to `FileGrouper.execute_move` and `undo_last_move`, plus a **Cancel** button and safe close confirmation in the GUI.
+- **Explicit `prefix=Name` mappings**: Numbered custom mode now supports explicit mappings (e.g., `01=Season 01`, `OP=Opening`) alongside positional lines with clean automatic separator formatting.
+- **GUI productivity upgrades**: Added **Open Folder** button, conflict & total file size reporting in preview, Save-As dialog for **Export Log**, keyboard shortcuts (`Ctrl+O`, `F5`/`Ctrl+P`, `Ctrl+,`, `Esc`), `file://` URI drag-and-drop parsing, folder startup argument, persisted `custom_names` and window geometry, and version footer in Settings.
+- **Undo & preview helpers**: Added `count_conflicts()`, `calculate_total_size()`, `format_file_size()`, `get_undo_summary()`, and `has_undo_history()` to `FileGrouper`.
+
+### Changed
+
+- **Performance & responsiveness (`core.py`, `main.py`)**: Switched directory scanning to `os.scandir()` with cached `DirEntry.stat()` and `set`-based extension lookup; replaced per-file Tk `after()` calls with a thread-safe `queue.Queue` pump (40 ms coalescing, batched log inserts, 5,000-line display cap with lossless full export); moved Preview onto a worker thread.
+- **Filter syntax flexibility**: `get_allowed_extensions()` now accepts `,`, `;`, `，`, and `、`, strips leading `*`, and deduplicates extensions.
+- **Headless-safe `themes.py`**: Removed top-level `tkinter` import (lazy-imported inside `apply_to_widget()`).
+- **Packaging, CI & lint**: Fixed `prefix_file_sort.spec` to bundle icon and `customtkinter`/`tkinterdnd2` assets via `collect_all` before `Analysis`; added `customtkinter` check to `build.bat`; updated `pyproject.toml` to v2.0.0 with `Production/Stable` status, `prefix-file-sort-cli` script, and stricter ruff rules (`E`, `F`, `W`, `B`, without ignoring `F401`); updated CI to use `compileall` and smoke-test the CLI.
+- **Cleaned assets & docs**: Removed duplicate `docs/images/screenshot.png` and updated `README.md` and `CONTRIBUTING.md`.
+
+### Fixed
+
+- Fixed `mtime_oldest` sort mode using `max()` instead of `min()`, and added deterministic case-insensitive tie-breaking across all sort modes.
+- Fixed symlink handling by recording canonical parent+name paths instead of dereferencing leaf symlinks and using `os.path.lexists()` for conflict/undo checks.
+- Hardened `undo_last_move()` to verify paths remain strictly inside `source_path`, skip malformed log entries, and preserve remaining entries in order when cancelled mid-undo.
+- Fixed disabled Undo/action button legibility with muted disabled backgrounds and high-contrast disabled text colors.
+- Fixed default suffix handling by preserving leading spaces (`rstrip()` instead of `strip()`), defaulting to `" - series"`, validating custom names only when Numbered Custom Mode is enabled, and toggling custom textbox edit state with the checkbox.
+- Made `save_settings()` atomic via temp-file + `os.replace()` and restored `last_folder` silently on startup.
+- Fixed `undo_last_move` completion messaging when 0 files were restored and displayed exact batch/file counts in the confirmation prompt.
+
 ## [1.1.0] - 2026-07-30
 
 ### Added
@@ -112,6 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date | Status |
 |---------|------|--------|
+| 2.0.0 | 2026-12-22 | Final Release (GUI + Headless CLI) |
+| 1.1.0 | 2026-07-30 | Feature & Core Extraction Release |
 | 1.0.0 | 2024-03-25 | Initial Release |
 
 ## Migration Guide

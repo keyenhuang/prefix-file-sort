@@ -54,10 +54,13 @@ jobs:
           pip install customtkinter tkinterdnd2
 
       - name: Compile all sources
-        run: python -m py_compile src/prefix_file_sort/main.py src/prefix_file_sort/i18n.py src/prefix_file_sort/themes.py src/prefix_file_sort/core.py
+        run: python -m compileall -q src tests
 
       - name: Run unit tests
         run: python run_tests.py
+
+      - name: CLI smoke test
+        run: python -c "import subprocess, sys, os; env = dict(os.environ, PYTHONPATH='src'); out = subprocess.check_output([sys.executable, '-m', 'prefix_file_sort', '--version'], env=env, text=True).strip(); print(out); assert 'prefix-file-sort' in out"
 
       - name: GUI import smoke test
         run: python -c "import sys; sys.path.insert(0, 'src'); from prefix_file_sort.main import main; print('GUI import OK')"

@@ -1,7 +1,6 @@
 """Theme configuration for prefix-file-sort."""
 
-from typing import Dict, Any
-import tkinter as tk
+from typing import Dict
 
 
 class Theme:
@@ -170,8 +169,10 @@ class ThemeManager:
         """Get a color from the current theme."""
         return self._current_theme.get(key, default)
 
-    def apply_to_widget(self, widget: tk.Widget) -> None:
+    def apply_to_widget(self, widget: object) -> None:
         """Apply theme colors to a widget and its children."""
+        import tkinter as tk
+
         theme = self._current_theme
 
         widget_class = widget.winfo_class()
