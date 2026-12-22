@@ -13,15 +13,16 @@ A smart file grouping tool that automatically organizes files into folders based
 ## ✨ Features
 
 - **🔍 Smart Prefix Detection**: Automatically extracts and groups files by their filename prefix (text before the first `-` or a custom delimiter)
-- **👁️ Real-time Preview**: Preview grouping results before executing any file operations
-- **↩️ Safe Undo**: Instantly undo the last batch of file moves with one click (with conflict protection)
-- **⚡ Multi-threaded**: Responsive UI that won't freeze during large batch operations
-- **🎯 Flexible Filtering**: Filter files by extension (e.g., `.mp4`, `.jpg, .png`)
-- **🔀 Multiple Sort Modes**: Order groups by name, natural order, modification time, or file size
+- **👁️ Real-time Preview**: Background preview with total file size and target conflict warnings before moving any files
+- **↩️ Safe Undo**: One-click undo of the last batch with conflict detection, path containment checks, and accurate batch/file counts
+- **💻 Headless CLI**: Full-featured command-line interface (`preview`, `run`, `--dry-run`, `undo`, `--json`) with zero GUI dependencies
+- **⚡ Multi-threaded & Cancellable**: Non-blocking UI with queued/coalesced progress updates, Cancel button, and safe window close during operations
+- **🎯 Flexible Filtering**: Filter files by extension (supports `,`, `;`, `，`, `、`, and `*.ext` syntax)
+- **🔀 Multiple Sort Modes**: Order groups by name, natural order, modification time (newest/oldest file), or total file size
 - **🔄 Conflict Handling**: Choose how to handle naming conflicts (Skip, Overwrite, Auto-Rename)
-- **📁 Drag & Drop**: Drag folders directly into the application (when tkinterdnd2 is installed)
-- **🎨 Themes & Languages**: Built-in light/dark/system themes, persisted preferences, and English / 中文 interface
-- **📋 Activity Log**: Color-coded, exportable activity log for tracking all file operations
+- **📁 Drag & Drop & Quick Open**: Drag folders (or `file://` URIs) directly into the app, pass a folder path on startup, and jump straight to it with **Open Folder**
+- **🎨 Themes & Languages**: Built-in light/dark/system themes, persisted preferences & window size, and English / 中文 interface
+- **📋 Activity Log**: Color-coded, capped-display, lossless-exportable activity log with Save-As dialog
 
 ## 📸 Screenshots
 
@@ -33,7 +34,7 @@ A smart file grouping tool that automatically organizes files into folders based
 
 ### Prerequisites
 - Python 3.8 or higher
-- tkinter (usually included with Python)
+- tkinter (usually included with Python, required only for the GUI)
 
 ### Installation
 
@@ -53,19 +54,63 @@ pip install -r requirements.txt
 3. Run the application:
 ```bash
 prefix-file-sort
-# Or directly from source:
+# Open a specific folder directly in the GUI:
+prefix-file-sort /path/to/folder
+# Or run directly from source:
 PYTHONPATH=src python -m prefix_file_sort
 ```
 
 ## 📖 Usage
 
-### Basic Usage
+### GUI Usage
 
-1. Click **Browse** (or drag & drop / paste a path and press Enter) to select a folder containing your files
-2. Set the **Default Suffix** for created folders (e.g., `series`, `episode`) and optionally a custom **Delimiter** (default: `-`)
+1. Click **Browse** (or press `Ctrl+O`, drag & drop, or paste a path and press Enter) to select a folder
+2. Set the **Default Suffix** for created folders (e.g., ` - series`, ` - episodes`; leading spaces are preserved) and optionally a custom **Delimiter** (default: `-`)
 3. Optionally, set a **File Filter** to only process specific file types
-4. Click **Preview Groups** to see how files will be organized
-5. Click **Execute Move** to perform the actual file grouping
+4. Click **Preview Groups** (`F5` or `Ctrl+P`) to inspect planned folders, total size, and any conflicts
+5. Click **Execute Move** to perform the file grouping (click **Cancel** anytime to stop safely after flushing logs)
+6. Use **Open Folder** to open the source folder in your system file manager, or **Export Log** to choose where to save the full audit log
+
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+O` | Browse for source folder |
+| `F5` / `Ctrl+P` | Preview groups |
+| `Ctrl+,` | Open Settings |
+| `Esc` | Close Settings dialog |
+
+### CLI Usage
+
+The CLI is completely headless (no `tkinter` or `customtkinter` required) and works via `prefix-file-sort`, `prefix-file-sort-cli`, or `python -m prefix_file_sort`:
+
+```bash
+# Show version
+prefix-file-sort --version
+
+# Preview grouping (text or JSON)
+prefix-file-sort preview /path/to/folder --suffix " - episodes"
+prefix-file-sort preview /path/to/folder --suffix " - episodes" --json
+
+# Dry run without moving files
+prefix-file-sort run /path/to/folder --suffix " - episodes" --dry-run
+
+# Move files with custom delimiter, filter, sort mode, conflict policy, and Chinese output
+prefix-file-sort run /path/to/folder \
+  --delimiter "_" \
+  --filter ".mp4, .mkv" \
+  --sort natural \
+  --conflict auto-rename \
+  --lang zh
+
+# Use numbered custom mappings
+prefix-file-sort run /path/to/folder --numbered \
+  --custom-name "01=Season 01" \
+  --custom-name "OP=Opening"
+
+# Undo the last batch
+prefix-file-sort undo /path/to/folder
+```
 
 ### Example
 
@@ -78,7 +123,7 @@ Given files in a folder:
 03-S03E01.mkv
 ```
 
-After running with suffix `- episodes`:
+After running with suffix ` - episodes`:
 ```
 ├── 01 - episodes/
 │   ├── 01-S01E01.mkv
@@ -92,14 +137,14 @@ After running with suffix `- episodes`:
 
 ### Numbered Custom Mode
 
-Enable **Numbered Custom Mode** and provide custom names:
+Enable **Numbered Custom Mode** and provide either explicit `prefix=Name` mappings or one folder name per line (0-indexed):
 ```
-01 - First Season
-02 - Second Season
-03 - Third Season
+01=Season 01
+02=Season 02
+OP=Opening
 ```
 
-The app will use these names instead of the default naming pattern.
+Plain lines without `=` automatically receive a clean separator (e.g., line 0 `"First Season"` → `00 - First Season`). Pre-spaced entries (e.g., `" - First"`) are kept as-is.
 
 ### Conflict Policies
 
@@ -111,11 +156,11 @@ The app will use these names instead of the default naming pattern.
 
 ### Sort Modes
 
-Choose how groups are ordered via the **Sort by** dropdown (in Robustness Settings):
+Choose how groups are ordered via the **Sort by** dropdown (in Robustness Settings) or `--sort`:
 
 | Mode | Behavior |
 |------|----------|
-| **Name (A-Z)** | Alphabetical by prefix (default) |
+| **Name (A-Z)** | Case-insensitive alphabetical by prefix (default) |
 | **Natural order** | Numeric-aware ordering: `2` before `10` |
 | **Newest first** / **Oldest first** | By the newest/oldest file's modification time in each group |
 | **Largest first** / **Smallest first** | By total file size of each group |
@@ -124,9 +169,10 @@ Choose how groups are ordered via the **Sort by** dropdown (in Robustness Settin
 
 ### File Filter Syntax
 
-Separate multiple extensions with commas:
-- `.mp4` - Only process MP4 files
+Separate multiple extensions with `,`, `;`, `，`, or `、`. Leading dots and `*` are optional:
+- `.mp4` / `*.mp4` - Only process MP4 files
 - `.jpg, .png, .gif` - Process image files
+- `docx; pdf` - Process document files
 - Leave empty - Process all files
 
 ### Case Sensitivity
@@ -141,8 +187,11 @@ Enable **Prefix Case Sensitive** to treat `Episode` and `episode` as different p
 # Install dependencies
 pip install -r requirements.txt
 
-# Run the application
+# Run the GUI application
 PYTHONPATH=src python -m prefix_file_sort
+
+# Run the headless CLI
+PYTHONPATH=src python -m prefix_file_sort preview /path/to/folder
 ```
 
 ### Testing & Linting
@@ -161,13 +210,14 @@ ruff check .
 ```
 prefix-file-sort/
 ├── src/prefix_file_sort/
-│   ├── __init__.py        # Package metadata
-│   ├── __main__.py        # `python -m prefix_file_sort` entry point
+│   ├── __init__.py        # Package metadata & version (2.0.0)
+│   ├── __main__.py        # Unified GUI/CLI entry point
+│   ├── cli.py             # Headless CLI (stdlib-only)
 │   ├── main.py            # GUI application (CustomTkinter)
 │   ├── core.py            # Core grouping/move/undo logic (tkinter-free, unit-tested)
 │   ├── i18n.py            # Internationalization (English / 中文)
-│   └── themes.py          # Light / dark theme color definitions
-├── tests/                 # Unit & integration tests
+│   └── themes.py          # Light / dark theme color definitions (headless-safe)
+├── tests/                 # Unit & integration tests (core, i18n, CLI, themes)
 ├── run_tests.py           # Test runner
 ├── prefix_file_sort.spec  # PyInstaller spec for building a Windows .exe
 ├── build.bat              # Windows build helper
@@ -205,5 +255,5 @@ See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## 🙏 Acknowledgments
 
-- Built with Python's tkinter library
+- Built with [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) and Python's tkinter library
 - Drag & drop support via [tkinterdnd2](https://pypi.org/project/tkinterdnd2/)

@@ -41,8 +41,12 @@ We welcome feature suggestions! Please:
 
 3. **Set Up Development Environment**
    ```bash
-   pip install tkinterdnd2
-   python main.py
+   pip install -e ".[dnd,dev]"
+   # Or run directly from source:
+   PYTHONPATH=src python -m prefix_file_sort
+   # Run tests & lint:
+   python run_tests.py
+   ruff check .
    ```
 
 4. **Make Your Changes**

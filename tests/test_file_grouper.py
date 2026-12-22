@@ -5,19 +5,23 @@ These tests import the REAL FileGrouper from ``core`` (which is intentionally
 tkinter-free), so they run in any environment - including headless CI runners -
 without a display server or any GUI dependencies.
 """
-import unittest
-import tempfile
-import shutil
+import json
 import os
-from pathlib import Path
+import shutil
+import string
 import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
 
 # Ensure the src directory is importable when run directly or via pytest.
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / "src"))
 sys.path.insert(0, str(root))
 
-from prefix_file_sort.core import FileGrouper  # noqa: E402
+from prefix_file_sort.core import FileGrouper, _DEFAULT_MESSAGES, format_file_size  # noqa: E402
 from prefix_file_sort.i18n import I18n, TRANSLATIONS  # noqa: E402
 
 
@@ -32,7 +36,6 @@ class TestFileGrouper(unittest.TestCase):
 
     def tearDown(self):
         """Clean up test fixtures."""
-        import shutil
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_get_allowed_extensions_empty(self):
@@ -169,7 +172,6 @@ class TestFileGrouperEdgeCases(unittest.TestCase):
 
     def tearDown(self):
         """Clean up test fixtures."""
-        import shutil
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_prefix_with_only_numbers(self):
@@ -487,13 +489,249 @@ class TestI18n(unittest.TestCase):
         self.assertEqual(en_keys, zh_keys)
 
     def test_placeholders_match_across_languages(self):
-        import string
-
         fmt = string.Formatter()
         for key in TRANSLATIONS["en"]:
             en_fields = {name for _, name, _, _ in fmt.parse(TRANSLATIONS["en"][key]) if name}
             zh_fields = {name for _, name, _, _ in fmt.parse(TRANSLATIONS["zh"][key]) if name}
             self.assertEqual(en_fields, zh_fields, f"Placeholder mismatch for key: {key}")
+
+    def test_core_default_messages_exist_in_i18n(self):
+        fmt = string.Formatter()
+        for key, default_msg in _DEFAULT_MESSAGES.items():
+            self.assertIn(key, TRANSLATIONS["en"], f"Missing EN key for core message: {key}")
+            self.assertIn(key, TRANSLATIONS["zh"], f"Missing ZH key for core message: {key}")
+            default_fields = {name for _, name, _, _ in fmt.parse(default_msg) if name}
+            en_fields = {name for _, name, _, _ in fmt.parse(TRANSLATIONS["en"][key]) if name}
+            zh_fields = {name for _, name, _, _ in fmt.parse(TRANSLATIONS["zh"][key]) if name}
+            self.assertEqual(default_fields, en_fields, f"Core/EN placeholder mismatch for key: {key}")
+            self.assertEqual(default_fields, zh_fields, f"Core/ZH placeholder mismatch for key: {key}")
+
+
+class TestV2OptimizationsAndSafety(unittest.TestCase):
+    """Tests for v2.0.0 optimizations, helpers, cancellation, symlinks, and security checks."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.source_path = Path(self.temp_dir)
+        self.grouper = FileGrouper(self.source_path)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_extended_allowed_extensions_parsing(self):
+        result = FileGrouper.get_allowed_extensions("*.JPG， .png; mkv、mp4, ., jpg")
+        self.assertEqual(result, [".jpg", ".png", ".mkv", ".mp4"])
+        self.assertIsNone(FileGrouper.get_allowed_extensions(" , ; * . "))
+
+    def test_name_sort_case_insensitive_and_tie_breaking(self):
+        for name in ("banana-1.txt", "Apple-1.txt", "cherry-1.txt"):
+            (self.source_path / name).touch()
+        groups = self.grouper.preview_groups("", " g", False, [], True, sort_mode="name")
+        self.assertEqual(list(groups.keys()), ["Apple g", "banana g", "cherry g"])
+
+    def test_mtime_oldest_uses_minimum_file_mtime(self):
+        p_a_old = self.source_path / "a-old.txt"
+        p_a_new = self.source_path / "a-new.txt"
+        p_b_mid = self.source_path / "b-mid.txt"
+        for p, ts in ((p_a_old, 100), (p_a_new, 9000), (p_b_mid, 500)):
+            p.touch()
+            os.utime(p, (ts, ts))
+
+        groups = self.grouper.preview_groups("", " g", False, [], True, sort_mode="mtime_oldest")
+        self.assertEqual(list(groups.keys()), ["a g", "b g"])
+
+        groups_newest = self.grouper.preview_groups("", " g", False, [], True, sort_mode="mtime_newest")
+        self.assertEqual(list(groups_newest.keys()), ["a g", "b g"])
+
+    def test_mtime_tie_breaking_is_alphabetical(self):
+        for name in ("zeta-1.txt", "alpha-1.txt"):
+            p = self.source_path / name
+            p.touch()
+            os.utime(p, (2000, 2000))
+        self.assertEqual(
+            list(self.grouper.preview_groups("", " g", False, [], True, "mtime_newest").keys()),
+            ["alpha g", "zeta g"],
+        )
+        self.assertEqual(
+            list(self.grouper.preview_groups("", " g", False, [], True, "mtime_oldest").keys()),
+            ["alpha g", "zeta g"],
+        )
+
+    def test_numbered_custom_mode_mappings_and_spacing(self):
+        (self.source_path / "00-intro.mkv").touch()
+        (self.source_path / "01-ep1.mkv").touch()
+        (self.source_path / "02-ep2.mkv").touch()
+        (self.source_path / "OP-theme.mkv").touch()
+
+        custom_names = ["Season 00", "Ignored Slot", "- Dashed", "01=Season 01", "OP=Opening"]
+        groups = self.grouper.preview_groups("", "", True, custom_names, True)
+        self.assertIn("00 - Season 00", groups)
+        self.assertIn("01 - Season 01", groups)
+        self.assertIn("02 - Dashed", groups)
+        # Non-numeric OP gets positional index 3
+        self.assertIn("03 - Opening", groups)
+
+        # Verify pre-spaced legacy custom entry still yields "00 - First"
+        groups_legacy = self.grouper.preview_groups("", "", True, [" - First"], True)
+        self.assertIn("00 - First", groups_legacy)
+
+    def test_helpers_conflicts_size_and_undo_summary(self):
+        self.assertEqual(format_file_size(0), "0 B")
+        self.assertEqual(format_file_size(512), "512 B")
+        self.assertEqual(format_file_size(2048), "2.0 KB")
+        self.assertEqual(format_file_size(5 * 1024 * 1024), "5.00 MB")
+
+        (self.source_path / "01-a.txt").write_bytes(b"12345")
+        (self.source_path / "01-b.txt").write_bytes(b"67890")
+        target = self.source_path / "01 g"
+        target.mkdir()
+        (target / "01-a.txt").write_bytes(b"old")
+
+        groups = self.grouper.preview_groups("", " g", False, [], True)
+        self.assertEqual(self.grouper.count_conflicts(groups), 1)
+        self.assertEqual(FileGrouper.calculate_total_size(groups), 10)
+        self.assertFalse(self.grouper.has_undo_history())
+        self.assertEqual(self.grouper.get_undo_summary(), (0, 0))
+
+        moved, skipped, _, errors = self.grouper.execute_move(
+            "", " g", False, [], True, "Skip", groups=groups
+        )
+        self.assertEqual((moved, skipped, errors), (1, 1, 0))
+        self.assertTrue(self.grouper.has_undo_history())
+        self.assertEqual(self.grouper.get_undo_summary(), (1, 1))
+
+    def test_execute_move_cancellation_flushes_partial_batch(self):
+        for i in range(5):
+            (self.source_path / f"01-file_{i}.txt").write_text(f"data-{i}")
+
+        cancel_event = threading.Event()
+        logs = []
+
+        def progress_cb(current, _total, _name):
+            if current == 1:
+                cancel_event.set()
+
+        moved, skipped, renamed, errors = self.grouper.execute_move(
+            "",
+            " g",
+            False,
+            [],
+            True,
+            "Skip",
+            progress_callback=progress_cb,
+            log_callback=lambda msg, lvl: logs.append((lvl, msg)),
+            cancel_event=cancel_event,
+        )
+        self.assertEqual((moved, skipped, renamed, errors), (1, 0, 0, 0))
+        self.assertTrue(any("cancelled" in msg.lower() for _, msg in logs))
+
+        undone, remaining = self.grouper.undo_last_move()
+        self.assertEqual((undone, remaining), (1, 0))
+
+    def test_execute_move_rollback_on_save_log_failure(self):
+        (self.source_path / "01-a.txt").write_text("alpha")
+        (self.source_path / "01-b.txt").write_text("beta")
+        logs = []
+
+        with mock.patch.object(self.grouper, "_save_log", side_effect=OSError("disk full")):
+            moved, skipped, renamed, errors = self.grouper.execute_move(
+                "",
+                " g",
+                False,
+                [],
+                True,
+                "Skip",
+                log_callback=lambda msg, lvl: logs.append((lvl, msg)),
+            )
+
+        self.assertEqual((moved, skipped, renamed, errors), (0, 0, 0, 2))
+        self.assertTrue((self.source_path / "01-a.txt").exists())
+        self.assertTrue((self.source_path / "01-b.txt").exists())
+        self.assertTrue(any(lvl == "ERROR" for lvl, _ in logs))
+
+    def test_symlink_move_and_undo_preserve_external_target(self):
+        with tempfile.TemporaryDirectory() as ext_dir:
+            ext_file = Path(ext_dir) / "target.txt"
+            ext_file.write_text("external")
+            link_path = self.source_path / "01-link.txt"
+            try:
+                os.symlink(ext_file, link_path)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"Symlinks not supported: {exc}")
+
+            moved, _, _, errors = self.grouper.execute_move("", " g", False, [], True, "Skip")
+            self.assertEqual((moved, errors), (1, 0))
+            moved_link = self.source_path / "01 g" / "01-link.txt"
+            self.assertTrue(moved_link.is_symlink())
+            self.assertTrue(ext_file.exists())
+
+            log_entries = json.loads(self.grouper.log_path.read_text(encoding="utf-8"))
+            self.assertEqual(Path(log_entries[0]["original"]).name, "01-link.txt")
+            self.assertEqual(Path(log_entries[0]["moved_to"]).name, "01-link.txt")
+
+            undone, remaining = self.grouper.undo_last_move()
+            self.assertEqual((undone, remaining), (1, 0))
+            self.assertTrue(link_path.is_symlink())
+            self.assertTrue(ext_file.exists())
+
+            # Broken symlink at destination counts as conflict with lexists
+            target_dir = self.source_path / "01 g"
+            target_dir.mkdir(exist_ok=True)
+            broken_dst = target_dir / "01-link.txt"
+            os.symlink(Path(ext_dir) / "missing.txt", broken_dst)
+            groups = self.grouper.preview_groups("", " g", False, [], True)
+            self.assertEqual(self.grouper.count_conflicts(groups), 1)
+            moved2, skipped2, _, _ = self.grouper.execute_move("", " g", False, [], True, "Skip")
+            self.assertEqual((moved2, skipped2), (0, 1))
+
+    def test_undo_blocks_paths_outside_source_and_skips_malformed(self):
+        with tempfile.TemporaryDirectory() as ext_dir:
+            ext_file = Path(ext_dir) / "secret.txt"
+            ext_file.write_text("keep-me")
+            victim_dst = Path(ext_dir) / "moved_secret.txt"
+
+            log_payload = [
+                "not-a-dict",
+                {"batch_id": "b1", "original": "", "moved_to": ""},
+                {
+                    "batch_id": "b1",
+                    "original": str(ext_file),
+                    "moved_to": str(victim_dst),
+                },
+            ]
+            self.grouper.log_path.write_text(json.dumps(log_payload), encoding="utf-8")
+
+            logs = []
+            undone, remaining = self.grouper.undo_last_move(
+                log_callback=lambda msg, lvl: logs.append((lvl, msg))
+            )
+            self.assertEqual((undone, remaining), (0, 0))
+            self.assertTrue(ext_file.exists())
+            self.assertFalse(victim_dst.exists())
+            self.assertTrue(any("outside source folder" in msg for _, msg in logs))
+            self.assertTrue(any("malformed" in msg for _, msg in logs))
+
+    def test_undo_mid_batch_cancellation_preserves_order(self):
+        for i in range(4):
+            (self.source_path / f"01-item_{i}.txt").write_text(str(i))
+        self.grouper.execute_move("", " g", False, [], True, "Skip")
+
+        cancel_event = threading.Event()
+
+        def progress_cb(current, _total, _name):
+            if current == 2:
+                cancel_event.set()
+
+        undone, remaining = self.grouper.undo_last_move(
+            progress_callback=progress_cb,
+            cancel_event=cancel_event,
+        )
+        self.assertEqual(undone, 2)
+        self.assertEqual(remaining, 2)
+
+        kept = json.loads(self.grouper.log_path.read_text(encoding="utf-8"))
+        kept_names = [Path(e["original"]).name for e in kept]
+        self.assertEqual(kept_names, ["01-item_0.txt", "01-item_1.txt"])
 
 
 if __name__ == '__main__':
